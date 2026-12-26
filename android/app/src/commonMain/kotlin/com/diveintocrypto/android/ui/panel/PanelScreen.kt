@@ -135,17 +135,19 @@ fun PanelScreen(container: AppContainer) {
                 LiveTfGrid(items = state.multiTf)
             }
 
-            FinalVerdictCard(
-                state = state,
-                modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
-            )
+            if (state.hasVerdict) {
+                FinalVerdictCard(
+                    state = state,
+                    modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
+                )
 
-            // STRATEGY OVERLAYS (README's "3 overlays") — ADDITIVE annotations from the
-            // new PanelUiState fields. They NEVER change the verdict; "—" = not computable.
-            StrategyOverlaysCard(
-                state = state,
-                modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
-            )
+                // STRATEGY OVERLAYS (README's "3 overlays") — ADDITIVE annotations from the
+                // new PanelUiState fields. They NEVER change the verdict; "—" = not computable.
+                StrategyOverlaysCard(
+                    state = state,
+                    modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
+                )
+            }
 
             // 0.3.0 PARITY BLOCKS — funding lens · basis · volatility band.
             // Every field is nullable-honest ("—" = the fetch/math could not be done).
@@ -165,12 +167,14 @@ fun PanelScreen(container: AppContainer) {
                 modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
             )
 
-            SignalDistributionCard(
-                buy = state.distBuy,
-                sell = state.distSell,
-                neutral = state.distNeutral,
-                modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
-            )
+            if (state.hasVerdict) {
+                SignalDistributionCard(
+                    buy = state.distBuy,
+                    sell = state.distSell,
+                    neutral = state.distNeutral,
+                    modifier = Modifier.alpha(if (state.isLoading) 0.5f else 1f)
+                )
+            }
 
             // PERMANENT NOTICE — the Panel is an analytics view, never investment advice.
             Text(

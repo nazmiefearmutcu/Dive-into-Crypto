@@ -113,8 +113,8 @@ fun StatusBar(state: PanelUiState, modifier: Modifier = Modifier) {
         StatusItem(strings.panelLabelTf, state.timeframe, modifier = Modifier.weight(1f))
         StatusItem(
             strings.panelLabelSignal,
-            state.latestSignal,
-            accentColor = signalColor(state.latestSignal),
+            if (state.hasVerdict) state.latestSignal else "—",
+            accentColor = if (state.hasVerdict) signalColor(state.latestSignal) else DiveColors.TextDim,
             modifier = Modifier.weight(1f),
         )
     }

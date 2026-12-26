@@ -21,6 +21,8 @@ data class PanelUiState(
     val currentPrice: Double? = null,
     val priceChangeDirection: String = "NONE",
 
+    /** False while any input is unavailable. A missing signal is not a neutral verdict. */
+    val hasVerdict: Boolean = false,
     val latestSignal: String = "NEUTRAL",
     val confidence: Int = 0,
     /** Neutral threshold status token — see [PanelAction]; rendered through DiveStrings. */
@@ -83,7 +85,7 @@ data class PanelUiState(
     // (Series.ewmAdjustFalse / rollingMean / rollingStd — the indicator engine's
     // own math, not duplicated formulas), and recomputed on the existing 5s throttle.
 
-    /** The exact candle list the verdict was computed over (engine-cached). */
+    /** Real price history, independent of availability of derivatives data. */
     val chartCandles: List<Candle> = emptyList(),
     /** EMA(20) over the closes; null during the warm-up (first 19 bars). */
     val ema20: List<Double?> = emptyList(),

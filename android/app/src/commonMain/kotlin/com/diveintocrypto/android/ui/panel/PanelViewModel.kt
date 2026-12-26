@@ -3,10 +3,6 @@ package com.diveintocrypto.android.ui.panel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.diveintocrypto.android.AppContainer
-import com.diveintocrypto.android.data.binance.FundingRatePoint
-import com.diveintocrypto.android.data.binance.LongShortRatioPoint
-import com.diveintocrypto.android.data.binance.OpenInterestPoint
-import com.diveintocrypto.android.data.binance.TakerLongShortRatioPoint
 import com.diveintocrypto.android.data.binance.UpstreamHttpException
 import com.diveintocrypto.android.data.binance.isRegionBlocked
 import com.diveintocrypto.android.domain.consensus.Regime
@@ -72,13 +68,8 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
 
     private var candles: List<Candle> = emptyList()
 
-    // Last REAL REST series — reused by the throttled live recompute (never fabricated).
-    private var lastOi: List<OpenInterestPoint> = emptyList()
-    private var lastAcc: List<LongShortRatioPoint> = emptyList()
-    private var lastPos: List<LongShortRatioPoint> = emptyList()
-    private var lastTaker: List<TakerLongShortRatioPoint> = emptyList()
-    private var lastGlob: List<LongShortRatioPoint> = emptyList()
-    private var lastFunding: List<FundingRatePoint> = emptyList()
+    // Null while the chart is usable but a complete verdict is unavailable.
+    private var series: PanelSeries? = null
 
     // Last REAL verdict context — feeds the pure parity math (planning strip).
     private var lastAtrPct: Double? = null
@@ -171,44 +162,55 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
         bootstrapJob = viewModelScope.launch(Dispatchers.Default) {
             try {
                 logDebug("PanelVM", "bootstrapJob: starting for symbol=$symbol, timeframe=$timeframe")
-                coroutineScope {
-                    val limit = 300
-                    val candlesDeferred = async { container.repository.futuresHistory(symbol, timeframe, limit = limit) }
-                    val oiDeferred = async { container.repository.openInterestHist(symbol, timeframe, limit = limit) }
-                    val accountRatioDeferred = async { container.repository.topLongShortAccountRatio(symbol, timeframe, limit = limit) }
-                    val positionRatioDeferred = async { container.repository.topLongShortPositionRatio(symbol, timeframe, limit = limit) }
-                    val takerRatioDeferred = async { container.repository.takerLongShortRatio(symbol, timeframe, limit = limit) }
-                    val globalRatioDeferred = async { container.repository.globalLongShortAccountRatio(symbol, timeframe, limit = limit) }
-                    val fundingRateDeferred = async { container.repository.fundingRate(symbol, limit = limit) }
-
-                    val cs = candlesDeferred.await()
-                    logDebug("PanelVM", "bootstrapJob: candles fetched count=${cs.size}")
-                    val oi = oiDeferred.await()
-                    val accountRatio = accountRatioDeferred.await()
-                    val positionRatio = positionRatioDeferred.await()
-                    val taker = takerRatioDeferred.await()
-                    val globalRatio = globalRatioDeferred.await()
-                    val fundingRate = fundingRateDeferred.await()
+                val limit = 300
+                // A manual retry must not let a live tick revive the previous verdict.
+                stateMutex.withLock {
                     ensureActive()
-
+                    loadedKey = null
+                    series = null
+                    lastAtrPct = null
+                    lastDirection = null
+                }
+                val repo = container.repository
+                val result = loadPanelHistory(
+                    candles = { repo.futuresHistory(symbol, timeframe, limit = limit) },
+                    oi = { repo.openInterestHist(symbol, timeframe, limit = limit) },
+                    accounts = { repo.topLongShortAccountRatio(symbol, timeframe, limit = limit) },
+                    positions = { repo.topLongShortPositionRatio(symbol, timeframe, limit = limit) },
+                    taker = { repo.takerLongShortRatio(symbol, timeframe, limit = limit) },
+                    global = { repo.globalLongShortAccountRatio(symbol, timeframe, limit = limit) },
+                    funding = { repo.fundingRate(symbol, limit = limit) },
+                ) { history ->
                     stateMutex.withLock {
-                        // A newer symbol/timeframe is on screen: this result belongs to nobody now.
+                        ensureActive()
                         if (!isShowing(symbol, timeframe)) return@withLock
-                        candles = cs
-                        // Cache the REAL REST series for the throttled live recompute.
-                        lastOi = oi
-                        lastAcc = accountRatio
-                        lastPos = positionRatio
-                        lastTaker = taker
-                        lastGlob = globalRatio
-                        lastFunding = fundingRate
+                        candles = history
                         loadedKey = symbol to timeframe
-                        // A successful bootstrap is the only thing that clears a load error.
-                        updateFor(symbol, timeframe) { it.copy(errorMessage = null) }
-                        recomputeMultimodal(symbol, timeframe)
+                        val chart = computeChartSeries(history)
+                        updateFor(symbol, timeframe) {
+                            it.withPriceHistory(chart, nowMillis()).copy(errorMessage = null)
+                        }
                         refreshCvd(symbol, force = true)
-                        refreshParity(symbol, force = true)
                     }
+                }
+                stateMutex.withLock {
+                    ensureActive()
+                    if (loadedKey != (symbol to timeframe) || !isShowing(symbol, timeframe)) return@withLock
+                    series = result.getOrNull()?.takeIf { it.complete }
+                    if (series == null) {
+                        val s = strings()
+                        val cause = result.exceptionOrNull()
+                        if (cause != null) logError("PanelVM", "Derivatives unavailable", cause)
+                        val message = when {
+                            candles.isEmpty() -> s.panelNoCandles(symbol, timeframe)
+                            cause == null -> s.panelNoSeriesData(symbol, timeframe)
+                            else -> s.panelNoSeriesData(symbol, timeframe) + " " + errorText(cause, s)
+                        }
+                        updateFor(symbol, timeframe) { it.copy(isLoading = false, errorMessage = message) }
+                    } else {
+                        recomputeMultimodal(symbol, timeframe)
+                    }
+                    refreshParity(symbol, force = true)
                 }
             } catch (e: CancellationException) {
                 logError("PanelVM", "bootstrapJob cancelled", e)
@@ -216,7 +218,7 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
             } catch (t: Throwable) {
                 logError("PanelVM", "bootstrapJob error", t)
                 val message = errorText(t, strings())
-                updateFor(symbol, timeframe) { it.copy(isLoading = false, errorMessage = message) }
+                updateFor(symbol, timeframe) { it.copy(isLoading = false, hasVerdict = false, errorMessage = message) }
             }
         }
 
@@ -462,34 +464,23 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
      * that symbol/timeframe.
      */
     private fun recomputeMultimodal(symbol: String, timeframe: String) {
-        val oi = lastOi
-        val accountRatio = lastAcc
-        val positionRatio = lastPos
-        val taker = lastTaker
-        val globalRatio = lastGlob
-        val fundingRate = lastFunding
-        logDebug("PanelVM", "recomputeMultimodal: candles=${candles.size}, oi=${oi.size}, acc=${accountRatio.size}, pos=${positionRatio.size}, taker=${taker.size}, global=${globalRatio.size}, funding=${fundingRate.size}")
         val s = strings()
-        if (candles.isEmpty()) {
-            updateFor(symbol, timeframe) { it.copy(isLoading = false, errorMessage = s.panelNoCandles(symbol, timeframe)) }
-            return
-        }
-        if (candles.size < MIN_CANDLES_FOR_VERDICT) {
-            // Too little real history for an honest verdict: say so instead of computing one.
-            updateFor(symbol, timeframe) {
-                it.copy(isLoading = false, errorMessage = s.panelNotEnoughCandles(symbol, timeframe, candles.size))
+        val inputs = series
+        if (inputs == null || candles.size < MIN_CANDLES_FOR_VERDICT) {
+            // WebSocket ticks keep updating a real chart even without a derivatives snapshot.
+            val chart = computeChartSeries(candles)
+            updateFor(symbol, timeframe) { st ->
+                val price = if (chartChanged(st, chart)) st.withPriceHistory(chart, nowMillis()) else st
+                if (inputs == null) price else price.copy(
+                    isLoading = false,
+                    hasVerdict = false,
+                    errorMessage = if (candles.isEmpty()) s.panelNoCandles(symbol, timeframe)
+                        else s.panelNotEnoughCandles(symbol, timeframe, candles.size),
+                )
             }
             return
         }
-        // HONESTY: an endpoint with no history (for example a new listing without ratio data) must not
-        // produce a verdict. The engine would fill the empty series with neutral placeholders and score
-        // them, so the Panel says what is missing and computes nothing.
-        if (oi.isEmpty() || accountRatio.isEmpty() || positionRatio.isEmpty() ||
-            taker.isEmpty() || globalRatio.isEmpty() || fundingRate.isEmpty()
-        ) {
-            updateFor(symbol, timeframe) { it.copy(isLoading = false, errorMessage = s.panelNoSeriesData(symbol, timeframe)) }
-            return
-        }
+        val (oi, accountRatio, positionRatio, taker, globalRatio, fundingRate) = inputs
         val consensusList = container.consensus.evaluateMultimodal(
             candles = candles,
             rawOi = oi,
@@ -504,7 +495,10 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
         val consensus = consensusList.lastOrNull()
         if (consensus == null) {
             logError("PanelVM", "recomputeMultimodal: consensusList is empty!")
-            updateFor(symbol, timeframe) { it.copy(isLoading = false, errorMessage = s.panelConsensusFailed) }
+            val chart = computeChartSeries(candles)
+            updateFor(symbol, timeframe) {
+                it.withPriceHistory(chart, nowMillis()).copy(errorMessage = s.panelConsensusFailed)
+            }
             return
         }
 
@@ -550,7 +544,7 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
 
         // Emit ONLY when a displayed value actually changed (bounded recomposition).
         updateFor(symbol, timeframe) { st ->
-            val changed = st.isLoading ||
+            val changed = !st.hasVerdict || st.isLoading ||
                 st.currentPrice != lastClose ||
                 st.latestSignal != consensus.finalSignal.name ||
                 st.confidence != consensus.confidence ||
@@ -570,9 +564,10 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
                 st.microLabel != micro.label ||
                 st.microActive != micro.active ||
                 chartChanged(st, chart)
-            // NOTE: errorMessage is NOT cleared here — only a successful bootstrap clears it.
             if (!changed) st else st.copy(
                 currentPrice = lastClose,
+                hasVerdict = true,
+                errorMessage = null,
                 latestSignal = consensus.finalSignal.name,
                 confidence = consensus.confidence,
                 action = action,
@@ -608,6 +603,7 @@ class PanelViewModel(private val container: AppContainer) : ViewModel() {
         _ui.update {
             it.copy(
                 isLoading = true,
+                hasVerdict = false,
                 errorMessage = null
             )
         }
