@@ -1,6 +1,6 @@
 # Dive into Crypto
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT + NO CLAUDE](https://img.shields.io/badge/License-MIT%20%2B%20NO%20CLAUDE-blue.svg)](../LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/nazmiefearmutcu/dive-into-crypto)](https://github.com/nazmiefearmutcu/Dive-into-Crypto/commits)
 [![Stars](https://img.shields.io/github/stars/nazmiefearmutcu/dive-into-crypto?style=social)](https://github.com/nazmiefearmutcu/Dive-into-Crypto/stargazers)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
@@ -15,7 +15,7 @@
 - **Data:** Binance USDT‑M Futures public REST + WebSocket
 - **Engine:** the full **60‑indicator consensus + 3 overlays** (microstructure · regime‑adaptive weighting · MTF‑confluence), every indicator pinned by fixture to the shared Python reference
 - **Look:** **Depth Terminal** — a hand‑built trading instrument, not a generic dashboard
-- **License:** MIT
+- **License:** MIT + NO CLAUDE
 
 ---
 
@@ -285,4 +285,4 @@ Dive into Crypto is an educational and research tool. It does not give financial
 
 ## License
 
-[MIT](LICENSE) © nazmiefearmutcu
+[MIT + NO CLAUDE](../LICENSE) © nazmiefearmutcu

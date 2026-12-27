@@ -111,6 +111,6 @@ See the [desktop guide](desktop/README.md), [Android guide](android/README.md), 
 
 ## License
 
-[MIT](LICENSE).
+[MIT + NO CLAUDE](LICENSE).
 
 Created By Aylin (Nazmi Efe Armutcu)

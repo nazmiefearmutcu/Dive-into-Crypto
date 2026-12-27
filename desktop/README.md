@@ -129,4 +129,4 @@ The UI is bundled with esbuild into a single offline `bundle.js` (no CDN). Sourc
 
 ## License
 
-[MIT](../LICENSE) © nazmiefearmutcu
+[MIT + NO CLAUDE](../LICENSE) © nazmiefearmutcu
